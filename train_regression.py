@@ -1,5 +1,4 @@
 import argparse
-import collections
 import os
 import sys
 
@@ -57,8 +56,6 @@ class Config:
     thinking_rows: int = 16
     feature_group_size: int = 3
     adam_wd: float = 0.01
-    lawa_k: int = 10
-    lawa_freq: int = 1
     eval_folds: int = 5
     eval_subsample_samples: int | None = 1000
     eval_subsample_features: int | None = 100
@@ -627,8 +624,6 @@ optimizers = [optimizer_muon, optimizer_adam]
 
 criterion = nn.CrossEntropyLoss()
 
-lawa_queue = collections.deque(maxlen=c.lawa_k)
-
 t_t = 0.0
 
 
@@ -680,20 +675,7 @@ for epoch in range(1, c.epochs + 1):
     model.eval()
     optimizer_adam.eval()
 
-    if epoch % c.lawa_freq == 0:
-        lawa_queue.append({k: v.cpu().clone() for k, v in model.state_dict().items()})
-
-    if len(lawa_queue) > 1:
-        avg_state = {}
-        for key in lawa_queue[0]:
-            avg_state[key] = sum(s[key].float() for s in lawa_queue) / len(lawa_queue)
-            avg_state[key] = avg_state[key].to(dtype=lawa_queue[0][key].dtype).to(device)
-        saved_state = {k: v.clone() for k, v in model.state_dict().items()}
-        model.load_state_dict(avg_state)
-        clf = NanoTabPFNClassifier(model)
-    else:
-        saved_state = None
-        clf = NanoTabPFNClassifier(model)
+    clf = NanoTabPFNClassifier(model)
     aucs = []
 
     for task_id in TABARENA_CLASSIFICATION_TASKS:
@@ -754,12 +736,7 @@ for epoch in range(1, c.epochs + 1):
         console=True,
     )
 
-    if saved_state is not None:
-        model.load_state_dict(saved_state)
-
     if avg_auc >= c.jackpot:
-        if saved_state is not None:
-            model.load_state_dict(avg_state)
         ckpt = {
             "version": version,
             "timestamp": ts,
