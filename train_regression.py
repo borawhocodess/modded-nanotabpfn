@@ -57,7 +57,7 @@ class ModelConfig:
     a: int = 4
     e: int = 256
     h: int = 768
-    o: int = 8
+    o: int = 1
     feature_group_size: int = 5
     thinking_rows: int = 24
     residual_decay: float = 0.95
@@ -833,7 +833,7 @@ optimizer_adam = schedulefree.AdamWScheduleFree(adam_p, lr=oc.lr, weight_decay=o
 
 optimizers = [optimizer_muon, optimizer_adam]
 
-criterion = nn.CrossEntropyLoss()
+criterion = nn.MSELoss()
 
 ts = start_ts.strftime("%y%m%d-%H%M%S")
 uid = uuid.uuid4().hex[:8]
@@ -863,15 +863,17 @@ for step in range(1, sc.steps + 1):
     optimizer_adam.train()
 
     x_train, y_train, x_test, y_test = next(batches)
+    y_mean = y_train.mean(dim=1, keepdim=True)
+    y_std = y_train.std(dim=1, keepdim=True, correction=0) + 1e-8
+    y_train = (y_train - y_mean) / y_std
+    y_test = (y_test - y_mean) / y_std
 
     for opt in optimizers:
         opt.zero_grad(set_to_none=True)
 
     with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-        output = model(x_train, y_train, x_test)
-        output = output.reshape(-1, output.shape[-1])
-        targets = y_test.reshape((-1,)).to(torch.long)
-        loss = criterion(output, targets)
+        output = model(x_train, y_train, x_test)[..., 0]
+        loss = criterion(output.float(), y_test)
 
     loss.backward()
 
