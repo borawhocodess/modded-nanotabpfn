@@ -30,7 +30,7 @@ from torch import nn
 
 @dataclass
 class ScriptConfig:
-    type: str = "classification"
+    type: str = "regression"
     experiments_dir: str = "workdir/experiments"
     seed: int = 11
     batch_size: int = 2
