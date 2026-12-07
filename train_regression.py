@@ -22,10 +22,9 @@ from numpy.random import randint
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import ExtraTreesRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.model_selection import KFold, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OrdinalEncoder
+from sklearn.preprocessing import FunctionTransformer, OrdinalEncoder
 from torch import nn
 
 
@@ -120,45 +119,20 @@ with open(sys.argv[0], "r") as f:
 with open("pyproject.toml", "rb") as f:
     version = tomllib.load(f)["project"]["version"]
 
-tabarena_classification_tasks = [
-    363613,  # ( 32769,   10) Amazon_employee_access
-    363614,  # (   898,   39) anneal
-    363616,  # ( 76000,  171) APSFailure
-    363618,  # ( 45211,   14) bank-marketing
-    363619,  # ( 10000,   11) Bank_Customer_Churn
-    363620,  # (  3751, 1777) Bioresponse
-    363621,  # (   748,    5) blood-transfusion-service-center
-    363623,  # (  5000,   20) churn
-    363624,  # (  9822,   86) coil2000_insurance_policies
-    363626,  # (  1000,   21) credit-g
-    363627,  # ( 30000,   24) credit_card_clients_default
-    363628,  # (129880,   22) customer_satisfaction_in_airline
-    363629,  # (   768,    9) diabetes
-    363630,  # ( 71518,   48) Diabetes130US
-    363632,  # ( 10999,   11) E-CommereShippingData
-    363671,  # (  1500,    7) Fitness_Club
-    363673,  # (150000,   11) GiveMeSomeCredit
-    363674,  # (  2400,   31) hazelnut-spread-contaminant-detection
-    363676,  # ( 10459,   24) heloc
-    363677,  # (  3845, 1618) hiva_agnostic
-    363679,  # ( 19158,   13) HR_Analytics_Job_Change_of_Data_Scientists
-    363681,  # ( 12684,   25) in_vehicle_coupon_recommendation
-    363682,  # (  1723,   14) Is-this-a-good-customer
-    363683,  # ( 50000,  213) kddcup09_appetency
-    363684,  # (  2240,   26) Marketing_Campaign
-    363685,  # (  1014,    7) maternal_health_risk
-    363689,  # (  7491,   87) NATICUSdroid
-    363691,  # ( 12330,   18) online_shoppers_intention
-    363694,  # (  5910,   65) polish_companies_bankruptcy
-    363696,  # (  1054,   42) qsar-biodeg
-    363699,  # ( 78053,   12) SDSS17
-    363700,  # (  2584,   16) seismic-bumps
-    363702,  # (  3190,   61) splice
-    363704,  # (  4424,   37) students_dropout_and_academic_success
-    363706,  # (  6819,   95) taiwanese_bankruptcy_prediction
-    363707,  # (  1353,   10) website_phishing
-    363711,  # (  1699,  112) MIC
-    363712,  # ( 10885,   22) jm1
+tabarena_regression_tasks = [
+    363612,  # (  1503,    5) airfoil_self_noise
+    363615,  # (  1538,    7) Another-Dataset-on-used-Fiat-500
+    363625,  # (  1030,    8) concrete_compressive_strength
+    363631,  # ( 53940,    9) diamonds
+    363672,  # ( 45451,    9) Food_Delivery_Time
+    363675,  # (  1338,    6) healthcare_insurance_expenses
+    363678,  # ( 20640,    8) houses
+    363686,  # ( 13776,   15) miami_housing
+    363693,  # ( 45730,    9) physiochemical_protein
+    363697,  # (  5742, 1024) QSAR-TID-11
+    363698,  # (   907,    6) QSAR_fish_toxicity
+    363705,  # ( 21263,   81) superconductivity
+    363708,  # (  6497,   12) wine_quality
 ]
 
 
@@ -745,7 +719,7 @@ class Muon(torch.optim.Optimizer):
                     p.data.mul_(1 - lr * c.muon_wd)
 
 
-class ModdedNanoTabPFNClassifier:
+class ModdedNanoTabPFNRegressor:
     def __init__(self, model):
         device = "cuda"
         self.model = model.to(device)
@@ -779,14 +753,11 @@ class ModdedNanoTabPFNClassifier:
     def fit(self, X_train, y_train):
         self.feature_preprocessor = self.get_feature_preprocessor(X_train)
         self.X_train = self.feature_preprocessor.fit_transform(X_train)
-        self.y_train = y_train
-        self.num_classes = max(set(y_train)) + 1
+        self.y_mean = y_train.mean()
+        self.y_std = y_train.std() + 1e-8
+        self.y_train = (y_train - self.y_mean) / self.y_std
 
     def predict(self, X_test):
-        predicted_probabilities = self.predict_proba(X_test)
-        return predicted_probabilities.argmax(axis=1)
-
-    def predict_proba(self, X_test):
         x_test = self.feature_preprocessor.transform(X_test)
         with torch.no_grad():
             x_train = torch.from_numpy(self.X_train).unsqueeze(0).to(torch.float).to(self.device)
@@ -794,16 +765,15 @@ class ModdedNanoTabPFNClassifier:
             x_test = torch.from_numpy(x_test).unsqueeze(0).to(torch.float).to(self.device)
 
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                out = self.model(x_train, y_train, x_test).squeeze(0)
-                out = out[:, : self.num_classes]
-                probabilities = F.softmax(out, dim=1)
+                out = self.model(x_train, y_train, x_test).squeeze(0)[:, 0]
 
-            return probabilities.to("cpu").numpy()
+            return out.float().to("cpu").numpy() * self.y_std + self.y_mean
 
 
 def evaluate(model, tasks, config):
-    clf = ModdedNanoTabPFNClassifier(model)
-    aucs = []
+    reg = ModdedNanoTabPFNRegressor(model)
+    r2s = []
+    nrmses = []
 
     for task_id in tasks:
         task = openml.tasks.get_task(task_id, download_splits=False)
@@ -818,39 +788,33 @@ def evaluate(model, tasks, config):
             X = X.iloc[:, feature_choices]
 
         if len(X) > config.max_samples:
-            _, X, _, y = train_test_split(X, y, test_size=config.max_samples, stratify=y, random_state=config.seed)
+            _, X, _, y = train_test_split(X, y, test_size=config.max_samples, random_state=config.seed)
             X = X.reset_index(drop=True)
             y = y.reset_index(drop=True)
 
-        cv = StratifiedKFold(n_splits=config.folds, shuffle=True, random_state=config.seed)
+        cv = KFold(n_splits=config.folds, shuffle=True, random_state=config.seed)
 
         targets = []
-        probabilities = []
+        predictions = []
 
         for train_indices, test_indices in cv.split(X, y):
             X_train = X.iloc[train_indices].to_numpy()
-            y_train = y.iloc[train_indices].to_numpy()
+            y_train = y.iloc[train_indices].to_numpy(dtype=np.float64)
             X_test = X.iloc[test_indices].to_numpy()
-            y_test = y.iloc[test_indices].to_numpy()
-
-            label_encoder = LabelEncoder()
-            y_train = label_encoder.fit_transform(y_train)
-            y_test = label_encoder.transform(y_test)
+            y_test = y.iloc[test_indices].to_numpy(dtype=np.float64)
             targets.append(y_test)
 
-            clf.fit(X_train, y_train)
-            y_proba = clf.predict_proba(X_test)
-            if y_proba.shape[1] == 2:
-                y_proba = y_proba[:, 1]
-            probabilities.append(y_proba)
+            reg.fit(X_train, y_train)
+            predictions.append(reg.predict(X_test))
 
         y_true = np.concatenate(targets, axis=0)
-        y_proba = np.concatenate(probabilities, axis=0)
+        y_pred = np.concatenate(predictions, axis=0)
 
-        auc = roc_auc_score(y_true, y_proba, multi_class="ovr") if y_proba.ndim > 1 else roc_auc_score(y_true, y_proba)
-        aucs.append(auc)
+        mse = np.mean((y_true - y_pred) ** 2)
+        r2s.append(1 - mse / np.var(y_true))
+        nrmses.append(np.sqrt(mse) / np.std(y_true))
 
-    return aucs
+    return r2s, nrmses
 
 
 def print0(s, console=False):
@@ -938,13 +902,14 @@ for step in range(1, sc.steps + 1):
     model.eval()
     optimizer_adam.eval()
 
-    aucs = evaluate(model, tabarena_classification_tasks, config=ec)
-    avg_auc = sum(aucs) / len(aucs)
+    r2s, nrmses = evaluate(model, tabarena_regression_tasks, config=ec)
+    avg_r2 = sum(r2s) / len(r2s)
+    avg_nrmse = sum(nrmses) / len(nrmses)
 
     run_time = (datetime.now(tz=UTC) - start_ts).total_seconds() / 60
 
     print0(
-        f"s:{step}/{sc.steps} r_t:{run_time:.2f}m μ_l:{mean_loss:.2f} avg_roc_auc:{avg_auc}",
+        f"s:{step}/{sc.steps} r_t:{run_time:.2f}m μ_l:{mean_loss:.2f} avg_r2:{avg_r2} avg_nrmse:{avg_nrmse}",
         console=True,
     )
 
