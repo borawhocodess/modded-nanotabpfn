@@ -42,9 +42,6 @@ class ScriptConfig:
 
 @dataclass
 class PriorConfig:
-    max_num_classes: int = 8
-    binary_class_probability: float = 0.5
-    max_row_permutations: int = 11
     max_cat_size: int = 100
     min_num_cols: int = 20
     max_num_cols: int = 20
@@ -453,31 +450,22 @@ class NanoTabICLPrior:
         self.sep = self.num_rows - self.num_test_rows
 
     def dataset_hyperparameters(self):
-        c = self.config
-        self.max_cat_size = c.max_cat_size
-        binary = c.max_num_classes == 2 or np.random.rand() < c.binary_class_probability
-        self.num_classes = 2 if binary else int(np.random.randint(3, c.max_num_classes + 1))
-        self.max_row_permutations = c.max_row_permutations
+        self.max_cat_size = self.config.max_cat_size
+        self.num_classes = 0
 
     def target(self, columns):
         x = torch.cat([columns[f"x_{i}"] for i in range(self.num_cols)], dim=-1)
-        y = columns["y_0"].squeeze(-1).long().unique(return_inverse=True)[1]
+        y = columns["y_0"].squeeze(-1)
         return x.float(), y.float()
 
     def dataset(self):
         self.dataset_hyperparameters()
-        while True:
-            columns = rand_dataset_filtered(
-                x_cat_sizes=rand_cat_sizes(self.num_cols, max_cat_size=self.max_cat_size),
-                y_cat_sizes=[self.num_classes],
-                n_samples=self.num_rows,
-            )
-            x, y = self.target(columns)
-            for _ in range(self.max_row_permutations):
-                if len(y.unique()) == len(y[: self.sep].unique()):
-                    return x, y
-                perm = torch.randperm(y.shape[0])
-                x, y = x[perm], y[perm]
+        columns = rand_dataset_filtered(
+            x_cat_sizes=rand_cat_sizes(self.num_cols, max_cat_size=self.max_cat_size),
+            y_cat_sizes=[self.num_classes],
+            n_samples=self.num_rows,
+        )
+        return self.target(columns)
 
     def batch(self, batch_size):
         self.batch_hyperparameters()
