@@ -35,7 +35,7 @@ class ScriptConfig:
     seed: int = 11
     batch_size: int = 2
     steps: int = 8000
-    datasets: int = 16000
+    datasets: int = 60000
     eval_every: int = 100
     grad_clip: float = 2.0
 
