@@ -43,12 +43,12 @@ class ScriptConfig:
 @dataclass
 class PriorConfig:
     max_cat_size: int = 100
-    min_num_cols: int = 20
+    min_num_cols: int = 1
     max_num_cols: int = 20
     min_num_rows: int = 1000
     max_num_rows: int = 1000
-    min_num_test_rows: int = 128
-    max_num_test_rows: int = 128
+    min_num_test_rows: int = 101
+    max_num_test_rows: int = 900
 
 
 @dataclass
