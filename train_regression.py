@@ -57,7 +57,7 @@ class ModelConfig:
     a: int = 4
     e: int = 256
     h: int = 768
-    o: int = 1
+    o: int = 999
     feature_group_size: int = 5
     thinking_rows: int = 24
     residual_decay: float = 0.95
@@ -460,12 +460,15 @@ class NanoTabICLPrior:
 
     def dataset(self):
         self.dataset_hyperparameters()
-        columns = rand_dataset_filtered(
-            x_cat_sizes=rand_cat_sizes(self.num_cols, max_cat_size=self.max_cat_size),
-            y_cat_sizes=[self.num_classes],
-            n_samples=self.num_rows,
-        )
-        return self.target(columns)
+        while True:
+            columns = rand_dataset_filtered(
+                x_cat_sizes=rand_cat_sizes(self.num_cols, max_cat_size=self.max_cat_size),
+                y_cat_sizes=[self.num_classes],
+                n_samples=self.num_rows,
+            )
+            x, y = self.target(columns)
+            if y[: self.sep].std(correction=0) > 0.1 * y.std(correction=0):
+                return x, y
 
     def batch(self, batch_size):
         self.batch_hyperparameters()
@@ -495,6 +498,7 @@ class ModdedNanoTabPFN(nn.Module):
         self.target_encoder = TargetEncoder(c.e)
         self.transformer_encoder = TransformerEncoderStack(c.l, c.a, c.e, c.h, residual_decay=c.residual_decay)
         self.decoder = Decoder(c.e, c.h, c.o)
+        self.register_buffer("quantile_levels", torch.arange(1, c.o + 1) / (c.o + 1), persistent=False)
         self.thinking_rows = c.thinking_rows
         self.row_tokens = nn.Parameter(torch.empty(c.thinking_rows, c.e))
         nn.init.normal_(self.row_tokens)
@@ -753,7 +757,7 @@ class ModdedNanoTabPFNRegressor:
             x_test = torch.from_numpy(x_test).unsqueeze(0).to(torch.float).to(self.device)
 
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                out = self.model(x_train, y_train, x_test).squeeze(0)[:, 0]
+                out = self.model(x_train, y_train, x_test).squeeze(0).float().mean(dim=-1)
 
             return out.float().to("cpu").numpy() * self.y_std + self.y_mean
 
@@ -833,7 +837,9 @@ optimizer_adam = schedulefree.AdamWScheduleFree(adam_p, lr=oc.lr, weight_decay=o
 
 optimizers = [optimizer_muon, optimizer_adam]
 
-criterion = nn.MSELoss()
+def criterion(output, target, levels):
+    diff = target.unsqueeze(-1) - output
+    return torch.maximum(levels * diff, (levels - 1) * diff).mean()
 
 ts = start_ts.strftime("%y%m%d-%H%M%S")
 uid = uuid.uuid4().hex[:8]
@@ -872,8 +878,8 @@ for step in range(1, sc.steps + 1):
         opt.zero_grad(set_to_none=True)
 
     with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-        output = model(x_train, y_train, x_test)[..., 0]
-        loss = criterion(output.float(), y_test)
+        output = model(x_train, y_train, x_test)
+        loss = criterion(output.float(), y_test, model.quantile_levels)
 
     loss.backward()
 
